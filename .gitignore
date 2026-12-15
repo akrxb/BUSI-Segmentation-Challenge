@@ -1,0 +1,25 @@
+# Entornos virtuales
+.venv_busi/
+venv/
+.venv/
+env/
+
+# Cachés de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Datasets crudos y pesos pesados
+data/
+dataset/
+BUSI_public/
+*.pth
+*.pt
+*.onnx
+runs/
+wandb/
+
+# Archivos del sistema / IDE
+.DS_Store
+.vscode/
+.idea/
