@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 UPCT Medical Image Segmentation Challenge 2026-27
 Pipeline Optimizado (5-Fold CV + Ensemble Heterogéneo U-Net++ & YOLOv8m-seg + Gate Anti-FP)
