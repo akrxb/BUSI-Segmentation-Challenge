@@ -1,15 +1,13 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-p12_refine_night.py — Entrenamiento nocturno y fusión optimizada (U-Net++ v1/v3_clahe + YOLOv8m-seg v2 + YOLOv8l-seg v2)
+p12_refine.py — Entrenamiento y fusión optimizada (U-Net++ v1/v3_clahe + YOLOv8m-seg v2 + YOLOv8l-seg v2)
 
 Uso:
-  # 1. Ejecutar por la noche (entrena U-Net++ v3_clahe 5 folds + YOLOv8l-seg 640 5 folds + evalúa y genera CSVs en submissions/):
-  python3 src/p12_refine_night.py run
+  # 1. Ejecutar (entrena U-Net++ v3_clahe 5 folds + YOLOv8l-seg 640 5 folds + evalúa y genera CSVs en submissions/):
+  python3 src/p12_refine.py run
 
   # 2. Evaluar y generar CSVs con los modelos ya cacheados (sin entrenar nada nuevo, ~15 seg):
-  python3 src/p12_refine_night.py eval
-  python3 src/p12_refine_night.py eval --unet v1 v3_clahe --yolo v2
+  python3 src/p12_refine.py eval
+  python3 src/p12_refine.py eval --unet v1 v3_clahe --yolo v2
 """
 
 import argparse
