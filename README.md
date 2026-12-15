@@ -48,11 +48,11 @@ BUSI-Segmentation-Challenge/
 │   ├── p10_ensemble_5fold.py
 │   ├── p11_mejora.py
 │   ├── p12_refine_night.py
-│   ├── p13_eval_postproc.py
-│   ├── p14_effb4_ema.py
-│   ├── p15_smart_fusion.py
-│   ├── p16_simplex_stack.py
-│   └── comparar.py
+│
+│
+│  
+│  
+│   
 ├── submissions/                # Archivos CSV codificados en RLE listos para evaluación en Kaggle
 │   ├── submission_p12_unet-v1-v3_clahe_yolo-v2-v2_large.csv
 │   └── submission_p12_unet-v1-v3_clahe_yolo-v2.csv
