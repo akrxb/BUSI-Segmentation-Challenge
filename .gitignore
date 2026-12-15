@@ -17,7 +17,6 @@ yolo_*_work/
 
 # Carpetas antiguas o salidas temporales
 py_Antiguos/
-outputs/
 *.txt
 !requirements.txt
 
