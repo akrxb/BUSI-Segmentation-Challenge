@@ -47,7 +47,7 @@ BUSI-Segmentation-Challenge/
 ├── src/                        # Scripts reproducibles de entrenamiento, evaluación, ablación y ensamble
 │   ├── p10_ensemble_5fold.py
 │   ├── p11_mejora.py
-│   ├── p12_refine_night.py
+│   ├── p12_refine.py
 │
 │
 │  
