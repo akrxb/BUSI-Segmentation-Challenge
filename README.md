@@ -82,7 +82,7 @@ BUSI-Segmentation-Challenge/
 Para mantener el repositorio ligero y ágil de clonar desde Google Colab, los checkpoints pesados de los modelos entrenados en los 5 folds se encuentran alojados en la sección de **Releases**:
 - [**Descargar Pesos Entrenados (`v1.0-weights`)**](https://github.com/akrxb/BUSI-Segmentation-Challenge/releases)
 
-### Ejecución Rápida (Evaluación y Generación de Submission
+### Ejecución Rápida (Evaluación y Generación de Submission)
 Con los pesos o cachés OOF/Test disponibles en el directorio raíz, es posible reproducir la evaluación cruzada anidada y generar la entrega ganadora (`0.81245` LB) sin necesidad de reentrenar:
 ```bash
 python3 src/p12_refine_night.py eval --unet v1 v3_clahe --yolo v2 v2_large
