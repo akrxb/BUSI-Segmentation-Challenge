@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 p11: mejora de FN/FP sobre p10_ensemble_5fold.py (en src/ junto a p10_ensemble_5fold.py).
 
