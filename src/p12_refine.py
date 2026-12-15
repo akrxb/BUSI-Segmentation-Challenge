@@ -1,5 +1,5 @@
 """
-p12_refine.py — Entrenamiento y fusión optimizada (U-Net++ v1/v3_clahe + YOLOv8m-seg v2 + YOLOv8l-seg v2)
+p12_refine.py Entrenamiento y fusión optimizada (U-Net++ v1/v3_clahe + YOLOv8m-seg v2 + YOLOv8l-seg v2)
 
 Uso:
   # 1. Ejecutar (entrena U-Net++ v3_clahe 5 folds + YOLOv8l-seg 640 5 folds + evalúa y genera CSVs en submissions/):
