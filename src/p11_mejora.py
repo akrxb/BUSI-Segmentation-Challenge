@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-p11: mejora de FN/FP sobre p10_ensemble_5fold.py (dejar en la MISMA carpeta).
+p11: mejora de FN/FP sobre p10_ensemble_5fold.py (en src/ junto a p10_ensemble_5fold.py).
 
-  python p11_mejora.py eval                               # modelos actuales, sin reentrenar
-  python p11_mejora.py yolo                               # YOLO a 640
-  python p11_mejora.py unet --folds 0 1                   # prueba sin CLAHE
-  python p11_mejora.py unet --clahe --folds 0 1           # prueba con CLAHE
-  python p11_mejora.py unet --clahe                       # los 5 folds (reutiliza los ya hechos)
-  python p11_mejora.py eval --unet v1 v2_clahe --yolo v2  # combinar y generar submission
+  python src/p11_mejora.py eval                               # modelos actuales, sin reentrenar
+  python src/p11_mejora.py yolo                               # YOLO a 640
+  python src/p11_mejora.py unet --folds 0 1                   # prueba sin CLAHE
+  python src/p11_mejora.py unet --clahe --folds 0 1           # prueba con CLAHE
+  python src/p11_mejora.py unet --clahe                       # los 5 folds (reutiliza los ya hechos)
+  python src/p11_mejora.py eval --unet v1 v2_clahe --yolo v2  # combinar y generar submission en submissions/
 """
 import argparse
 import os
@@ -31,6 +31,7 @@ from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 ROOT = base.BASE_DIR
 CKPT = ROOT / "checkpoints_p11"
 CACHE = ROOT / "cache_p11"
+SUBMISSIONS_DIR = ROOT / "submissions"
 SIZE = 384
 FOLDS = range(base.N_FOLDS)
 YOLO_SIZE = {"v1": 384, "v2": 640}
@@ -295,7 +296,7 @@ def get_preds(kind, tag, df, splits, test, device):
         for i, path in enumerate(test):
             m, f = predict(read_rgb(path))
             acc[i] = m.astype(np.float32) if acc[i] is None else acc[i] + m
-            tf[i] += f / base.N_FOLDS   # media de puntuaciones: igual escala que OOF
+            tf[i] += f / base.N_FOLDS
         del predict
         base.clear_gpu_memory()
     tm = [(a / base.N_FOLDS).astype(np.uint8) for a in acc]
@@ -367,19 +368,16 @@ def evaluate(args, df, splits, sample, test, device):
     N = len(df)
     y = np.array([g.any() for g in gts])
 
-    # Referencia: regla actual de p10
     ref = [base.apply_gated_hysteresis_mask((0.65 * u.astype(np.float32) + 0.35 * v) / 255.0, 0.55, 0.35)
            for u, v in zip(U[0], Y[0])]
     report("Regla actual p10", ref, gts)
 
-    # 1) ¿Hay lesión?
     X, Xt = features(U[1], Y[1]), features(U[3], Y[3])
     clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000))
     p_lesion = np.zeros(N)
     for tr, va in splits:
         p_lesion[va] = clf.fit(X[tr], y[tr]).predict_proba(X[va])[:, 1]
 
-    # 2) ¿Qué contorno?
     combos = [(w, t, a) for w in W_GRID for t in T_GRID for a in AREA_GRID]
     print(f"\nBuscando entre {len(combos)} contornos x {len(GATE_GRID)} filtros (varios minutos)...")
     D = np.zeros((len(combos), N), np.float32)
@@ -388,7 +386,7 @@ def evaluate(args, df, splits, sample, test, device):
             D[c, i] = base.hard_dice_single(make_mask(U[0][i], Y[0][i], w, t, a), gts[i])
         if (i + 1) % 100 == 0:
             print(f"  {i + 1}/{N}", flush=True)
-    keep = p_lesion[None, :] >= GATE_GRID[:, None]        # [filtros, imágenes]
+    keep = p_lesion[None, :] >= GATE_GRID[:, None]
     empty_score = (~y).astype(np.float32)
 
     def best_on(idx):
@@ -396,7 +394,7 @@ def evaluate(args, df, splits, sample, test, device):
         g, c = np.unravel_index(scores.argmax(), scores.shape)
         return float(GATE_GRID[g]), int(c)
 
-    nested = [None] * N      # parámetros elegidos sin mirar el fold evaluado
+    nested = [None] * N
     for tr, va in splits:
         thr, c = best_on(tr)
         for i in va:
@@ -412,9 +410,10 @@ def evaluate(args, df, splits, sample, test, device):
             for i in range(len(test))]
     out = sample.iloc[:, :2].copy()
     out[out.columns[1]] = rles
-    name = ROOT / f"submission_p11_{'-'.join(args.unet)}_yolo-{'-'.join(args.yolo)}.csv"
+    SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    name = SUBMISSIONS_DIR / f"submission_p11_{'-'.join(args.unet)}_yolo-{'-'.join(args.yolo)}.csv"
     out.to_csv(name, index=False)
-    print(f"[OK] {name.name}: {sum(r == '' for r in rles)}/{len(rles)} vacías")
+    print(f"[OK] {name}: {sum(r == '' for r in rles)}/{len(rles)} vacías")
 
 
 def main():

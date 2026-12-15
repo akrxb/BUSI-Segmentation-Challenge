@@ -5,7 +5,7 @@ UPCT Medical Image Segmentation Challenge 2026-27
 Pipeline Optimizado (5-Fold CV + Ensemble Heterogéneo U-Net++ & YOLOv8m-seg + Gate Anti-FP)
 
 Características principales:
-1. Descompresión automática de upct-medical-image-segmentation-challenge-2026-27.zip en el directorio actual.
+1. Descompresión automática de upct-medical-image-segmentation-challenge-2026-27.zip (en la raíz del repo o carpeta padre).
 2. Fusión automática de múltiples máscaras si existen (_mask.png, _mask_1.png, _mask_2.png).
 3. Preprocesamiento limpio (Denoising Bilateral suave sin CLAHE agresivo para evitar alucinaciones en clase normal).
 4. Data Augmentation anatómicamente válido para ecografía mamaria (flip horizontal, afín suave, elástica leve, TGC/gamma, speckle).
@@ -71,15 +71,17 @@ FORCE_RETRAIN = False
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-BASE_DIR = Path(__file__).resolve().parent
+# Apunta siempre a la raíz del repositorio (BUSI-Segmentation-Challenge/) aunque el script esté en src/
+BASE_DIR = Path(__file__).resolve().parents[1]
 ZIP_EXPECTED_NAME = "upct-medical-image-segmentation-challenge-2026-27.zip"
 DATA_DIR = BASE_DIR / "upct-medical-image-segmentation-challenge-2026-27"
 YOLO_WORK_DIR = BASE_DIR / "yolo_5fold_work"
 OUTPUT_DIR = BASE_DIR / "outputs"
 CHECKPOINT_DIR = BASE_DIR / "checkpoints_5fold"
+SUBMISSIONS_DIR = BASE_DIR / "submissions"
 
-SUBMISSION_UNET_PATH = BASE_DIR / "submission_unetpp_5fold.csv"
-SUBMISSION_ENSEMBLE_PATH = BASE_DIR / "submission_ensemble_final.csv"
+SUBMISSION_UNET_PATH = SUBMISSIONS_DIR / "submission_unetpp_5fold.csv"
+SUBMISSION_ENSEMBLE_PATH = SUBMISSIONS_DIR / "submission_ensemble_final.csv"
 
 
 # ==============================================================================
@@ -115,17 +117,26 @@ def clear_gpu_memory() -> None:
 # 1. PREPARACIÓN Y DESCOMPRESIÓN DEL DATASET
 # ==============================================================================
 def prepare_dataset() -> None:
+    global DATA_DIR
+    dataset_folder_name = ZIP_EXPECTED_NAME.removesuffix(".zip")
+    parent_data = BASE_DIR.parent / dataset_folder_name
+
+    # Si ya está descomprimido en la carpeta padre (una carpeta anterior), lo usa directamente
+    if (parent_data / "train" / "images").exists():
+        DATA_DIR = parent_data
+
     if not (DATA_DIR / "train" / "images").exists():
-        zip_path = BASE_DIR / ZIP_EXPECTED_NAME
-        if not zip_path.exists():
-            zips = sorted(BASE_DIR.glob("*.zip"))
+        search_dirs = [BASE_DIR, BASE_DIR.parent]
+        zip_path = next((d / ZIP_EXPECTED_NAME for d in search_dirs if (d / ZIP_EXPECTED_NAME).exists()), None)
+        if zip_path is None:
+            zips = [z for d in search_dirs for z in sorted(d.glob("*.zip"))]
             if not zips:
                 raise FileNotFoundError(
-                    f"No se encontró '{ZIP_EXPECTED_NAME}' ni ningún .zip en {BASE_DIR}"
+                    f"No se encontró '{ZIP_EXPECTED_NAME}' ni ningún .zip en {BASE_DIR} ni en {BASE_DIR.parent}"
                 )
             zip_path = zips[0]
 
-        print(f"[Dataset] Descomprimiendo {zip_path.name} en {DATA_DIR} ...")
+        print(f"[Dataset] Descomprimiendo {zip_path} en {DATA_DIR} ...")
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(DATA_DIR)
@@ -147,6 +158,7 @@ def prepare_dataset() -> None:
     n_ma = len(list((DATA_DIR / "train" / "masks").glob("*.png")))
     n_te = len(list((DATA_DIR / "test" / "images").glob("*.png")))
     ok_csv = (DATA_DIR / "sample_submission.csv").exists()
+    print(f"[Dataset] Ruta: {DATA_DIR}")
     print(f"[Dataset] Train imgs: {n_tr} | Train mask files: {n_ma} | Test imgs: {n_te} | sample_submission: {ok_csv}")
     if n_tr == 0 or not ok_csv:
         raise RuntimeError("Estructura del dataset incompleta tras descomprimir.")
@@ -609,7 +621,6 @@ def train_yolo_fold(fold: int, train_df: pd.DataFrame, val_df: pd.DataFrame, dev
         seed=SEED + fold,
         workers=2,
         amp=USE_AMP,
-        # Augmentations ecográficas seguras (sin flip vertical)
         degrees=10.0,
         translate=0.05,
         scale=0.10,
@@ -648,7 +659,6 @@ def _yolo_single_view_prob(yolo_model: YOLO, img_bgr: np.ndarray, orig_h: int, o
         for m, c in zip(masks_np, confs_np):
             if m.shape[:2] != (orig_h, orig_w):
                 m = cv2.resize(m, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
-            # Ponderamos la máscara suave por la confianza de detección de la instancia
             prob_map = np.maximum(prob_map, m * float(c))
     return prob_map
 
@@ -682,13 +692,6 @@ def apply_gated_hysteresis_mask(
     t_low: float = 0.45,
     min_area_ratio: float = 0.0004,
 ) -> np.ndarray:
-    """
-    Doble umbral (histéresis) + filtrado de área mínima:
-    1. Si la probabilidad máxima en toda la ecografía no supera `t_high`, devuelve máscara vacía (0).
-       Evita alucinaciones en imágenes sanas (normal), donde 1 píxel falso pone Dice = 0.
-    2. Si existe núcleo seguro (>= t_high), conserva solo las componentes conexas de `prob_map > t_low`
-       que contengan al menos un píxel >= t_high, rellena huecos y descarta motas diminutas.
-    """
     if prob_map.max() < t_high:
         return np.zeros(prob_map.shape[:2], dtype=np.uint8)
 
@@ -705,14 +708,12 @@ def apply_gated_hysteresis_mask(
         if stats[lbl, cv2.CC_STAT_AREA] < min_pixels:
             continue
         comp_mask = (labels == lbl)
-        # Mantener solo componentes respaldadas por un núcleo de alta confianza
         if np.any(high_bin[comp_mask]):
             gated[comp_mask] = 1
 
     if gated.sum() == 0:
         return gated
 
-    # Rellenar huecos internos dentro de la lesión
     contours, _ = cv2.findContours(gated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(gated, contours, -1, 1, thickness=cv2.FILLED)
     return gated
@@ -765,7 +766,6 @@ def optimize_ensemble_and_thresholds_oof(
     print(" OPTIMIZACIÓN OUT-OF-FOLD (546 IMÁGENES REALES): PESO ENSEMBLE + GATE ANTI-FP")
     print("=" * 96)
 
-    # 1. Evaluar U-Net++ solo (referencia umbral 0.50 estándar vs Gate)
     m_unet_std = evaluate_oof_predictions(oof_unet_probs, gts_list, classes_list, t_high=0.50, t_low=0.50)
     print(f"  [OOF Solo U-Net++ 5-Fold | thr=0.50]   Dice={m_unet_std['oof_dice']:.4f} | "
           f"Lesión={m_unet_std['lesion_dice']:.4f} | Normal Spec={m_unet_std['normal_spec']*100:.1f}% "
@@ -776,7 +776,6 @@ def optimize_ensemble_and_thresholds_oof(
           f"Lesión={m_yolo_std['lesion_dice']:.4f} | Normal Spec={m_yolo_std['normal_spec']*100:.1f}% "
           f"(FP={m_yolo_std['normal_fp']}/{m_yolo_std['normal_total']})")
 
-    # 2. Búsqueda conjunta de peso w_unet y umbrales (t_high, t_low)
     best_cfg = {"oof_dice": -1.0}
     weights_grid = [0.55, 0.65, 0.75, 0.85, 1.00]
     t_high_grid = [0.55, 0.60, 0.65, 0.70, 0.75, 0.80]
@@ -808,7 +807,6 @@ def optimize_ensemble_and_thresholds_oof(
           f"FN Total = {best_cfg['lesion_fn']}/{best_cfg['lesion_total']})")
     print("=" * 96)
 
-    # También guardamos el mejor umbral para U-Net++ solo (submission de respaldo)
     best_unet_only = {"oof_dice": -1.0}
     for th in t_high_grid:
         for tl in t_low_grid:
@@ -834,6 +832,7 @@ def generate_test_submissions(
     print(" GENERANDO SUBMISSIONS FINALES EN TEST (234 IMÁGENES CON 10 MODELOS + TTA)")
     print("=" * 96)
 
+    SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
     sample = pd.read_csv(DATA_DIR / "sample_submission.csv")
     id_col, rle_col = sample.columns[0], sample.columns[1]
     test_dir = DATA_DIR / "test" / "images"
@@ -858,12 +857,10 @@ def generate_test_submissions(
         p_unet = predict_unetpp_single_image_tta(unet_models, img_rgb, device)
         p_yolo = predict_yolo_single_image_tta(yolo_models, img_rgb)
 
-        # 1. Submission Ensemble Heterogéneo (U-Net++ + YOLOv8m-seg)
         p_ens = w_u * p_unet + w_y * p_yolo
         mask_ens = apply_gated_hysteresis_mask(p_ens, t_high=th_ens, t_low=tl_ens)
         rows_ens.append({id_col: img_id, rle_col: mask_to_rle(mask_ens)})
 
-        # 2. Submission Respaldo (Solo U-Net++ 5-Fold)
         mask_u = apply_gated_hysteresis_mask(p_unet, t_high=th_u, t_low=tl_u)
         rows_unet.append({id_col: img_id, rle_col: mask_to_rle(mask_u)})
 
@@ -878,9 +875,9 @@ def generate_test_submissions(
 
     ens_non_empty = sum(len(r[rle_col]) > 0 for r in rows_ens)
     unet_non_empty = sum(len(r[rle_col]) > 0 for r in rows_unet)
-    print(f"\n[OK] {SUBMISSION_ENSEMBLE_PATH.name} generado -> Con lesión: {ens_non_empty}/{len(df_ens)} | "
+    print(f"\n[OK] {SUBMISSION_ENSEMBLE_PATH} generado -> Con lesión: {ens_non_empty}/{len(df_ens)} | "
           f"Vacías (normal): {len(df_ens) - ens_non_empty}/{len(df_ens)}")
-    print(f"[OK] {SUBMISSION_UNET_PATH.name} generado -> Con lesión: {unet_non_empty}/{len(df_unet)} | "
+    print(f"[OK] {SUBMISSION_UNET_PATH} generado -> Con lesión: {unet_non_empty}/{len(df_unet)} | "
           f"Vacías (normal): {len(df_unet) - unet_non_empty}/{len(df_unet)}")
 
 
@@ -892,6 +889,7 @@ def main():
     seed_everything(SEED)
     OUTPUT_DIR.mkdir(exist_ok=True)
     CHECKPOINT_DIR.mkdir(exist_ok=True)
+    SUBMISSIONS_DIR.mkdir(exist_ok=True)
     device = setup_device()
 
     prepare_dataset()
@@ -901,19 +899,16 @@ def main():
     skf = StratifiedKFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED)
     splits = list(skf.split(df_train, df_train["class"]))
 
-    # Fase 1: Entrenar 5 Folds de U-Net++ (384x384)
     unet_ckpt_paths = []
     for fold, (tr_idx, va_idx) in enumerate(splits):
         p = train_unetpp_fold(fold, df_train.iloc[tr_idx], df_train.iloc[va_idx], device)
         unet_ckpt_paths.append(p)
 
-    # Fase 2: Entrenar 5 Folds de YOLOv8m-seg (384x384)
     yolo_ckpt_paths = []
     for fold, (tr_idx, va_idx) in enumerate(splits):
         p = train_yolo_fold(fold, df_train.iloc[tr_idx], df_train.iloc[va_idx], device)
         yolo_ckpt_paths.append(p)
 
-    # Fase 3: Predicciones Out-Of-Fold (OOF) a resolución original sobre las 546 imágenes
     print("\n[OOF] Calculando probabilidades Out-Of-Fold a resolución original (546 imágenes)...")
     n_total = len(df_train)
     oof_unet_probs = [None] * n_total
@@ -938,10 +933,8 @@ def main():
         del u_model, y_model
         clear_gpu_memory()
 
-    # Fase 4: Optimización conjunta OOF (peso Ensemble + Gate Anti-FP)
     best_cfg = optimize_ensemble_and_thresholds_oof(oof_unet_probs, oof_yolo_probs, gts_list, classes_list)
 
-    # Fase 5: Cargar los 10 modelos en inferencia y generar submissions finales
     unet_models = []
     for p in unet_ckpt_paths:
         m = build_unetpp_model(device)

@@ -4,11 +4,12 @@
 p12_refine_night.py — Entrenamiento nocturno y fusión optimizada (U-Net++ v1/v3_clahe + YOLOv8m-seg v2 + YOLOv8l-seg v2)
 
 Uso:
-  # 1. Ejecutar por la noche (entrena U-Net++ v3_clahe 5 folds + YOLOv8l-seg 640 5 folds + evalúa y genera CSVs):
-  python3 p12_refine_night.py run
+  # 1. Ejecutar por la noche (entrena U-Net++ v3_clahe 5 folds + YOLOv8l-seg 640 5 folds + evalúa y genera CSVs en submissions/):
+  python3 src/p12_refine_night.py run
 
-  # 2. Si solo quieres evaluar y generar CSVs con los modelos ya entrenados (sin entrenar nada nuevo, ~15 seg):
-  python3 p12_refine_night.py eval --unet v1 --yolo v2
+  # 2. Evaluar y generar CSVs con los modelos ya cacheados (sin entrenar nada nuevo, ~15 seg):
+  python3 src/p12_refine_night.py eval
+  python3 src/p12_refine_night.py eval --unet v1 v3_clahe --yolo v2
 """
 
 import argparse
@@ -37,6 +38,7 @@ CKPT_P11 = ROOT / "checkpoints_p11"
 CKPT_P12 = ROOT / "checkpoints_p12"
 CACHE_P11 = ROOT / "cache_p11"
 CACHE_P12 = ROOT / "cache_p12"
+SUBMISSIONS_DIR = ROOT / "submissions"
 
 SIZE_UNET = 384
 SIZE_YOLO = 640
@@ -152,7 +154,7 @@ def train_unet_v3_clahe(folds: list, df: pd.DataFrame, splits: list, device: tor
         scaler = torch.amp.GradScaler("cuda", enabled=amp)
 
         best_dice, best_ep, best_state = -1.0, 0, None
-        accum_steps = 4  # 4 x 4 = batch efectivo 16 (cabe en 3.7 GB VRAM con AMP)
+        accum_steps = 4
 
         print(f"\n--- Entrenando U-Net++ v3_clahe Fold {k}/4 ---")
         for ep in range(1, base.UNET_EPOCHS + 1):
@@ -311,15 +313,16 @@ def get_preds(kind: str, tag: str, df: pd.DataFrame, splits: list, test_paths: l
 
     paths = [get_ckpt_path(kind, tag, k) for k in FOLDS]
     missing = [p.name for p in paths if not p.exists()]
-    if missing:
-        raise SystemExit(f"Faltan checkpoints de {kind} {tag}: {missing}")
 
     CACHE_P12.mkdir(exist_ok=True)
     cache = CACHE_P12 / f"{kind}_{tag}.npz"
-    if cache.exists() and cache.stat().st_mtime > max(p.stat().st_mtime for p in paths):
+    if cache.exists() and (missing or cache.stat().st_mtime > max(p.stat().st_mtime for p in paths)):
         z = np.load(cache)
         return ([z[f"o{i}"] for i in range(len(df))], z["of"],
                 [z[f"t{i}"] for i in range(len(test_paths))], z["tf"])
+
+    if missing:
+        raise SystemExit(f"Faltan checkpoints de {kind} {tag} y no existe caché en {cache}: {missing}")
 
     oof, of = [None] * len(df), np.zeros((len(df), 3))
     acc, tf = [None] * len(test_paths), np.zeros((len(test_paths), 3))
@@ -434,7 +437,6 @@ def evaluate_and_export(unet_tags: list, yolo_tags: list, df: pd.DataFrame, spli
     N = len(df)
     y_has_lesion = np.array([g.any() for g in gts])
 
-    # Baseline puro YOLO v2 para comparar
     yolo_only_ref = [clean_components((v.astype(np.float32) / 255.0 > 0.35).astype(np.uint8), 0.0004) for v in Y[0]]
     report_metrics("Referencia YOLO solo (thr=0.35)", yolo_only_ref, gts)
 
@@ -468,7 +470,6 @@ def evaluate_and_export(unet_tags: list, yolo_tags: list, df: pd.DataFrame, spli
         g, c = np.unravel_index(scores.argmax(), scores.shape)
         return float(GATE_GRID[g]), int(c)
 
-    # Estimación honesta anidada
     nested_preds = [None] * N
     for tr, va in splits:
         thr_g, c = best_on(tr)
@@ -482,7 +483,6 @@ def evaluate_and_export(unet_tags: list, yolo_tags: list, df: pd.DataFrame, spli
 
     report_metrics("GANADOR ANIDADO (Estimación Honesta)", nested_preds, gts)
 
-    # Ajuste final sobre los 546 OOF para exportar Test
     thr_g, c = best_on(np.arange(N))
     mode, w, t, a = combos[c]
     print(f"\n>>> CONFIGURACIÓN ÓPTIMA FINAL: modo={mode} | gate={thr_g:.3f} | w_unet={w:.2f} | thr={t:.2f} | area={a}")
@@ -499,10 +499,11 @@ def evaluate_and_export(unet_tags: list, yolo_tags: list, df: pd.DataFrame, spli
 
     out = sample.iloc[:, :2].copy()
     out[out.columns[1]] = rles
+    SUBMISSIONS_DIR.mkdir(parents=True, exist_ok=True)
     tag_str = f"unet-{'-'.join(unet_tags)}_yolo-{'-'.join(yolo_tags)}"
-    out_csv = ROOT / f"submission_p12_{tag_str}.csv"
+    out_csv = SUBMISSIONS_DIR / f"submission_p12_{tag_str}.csv"
     out.to_csv(out_csv, index=False)
-    print(f"[OK] {out_csv.name} generado -> Con lesión: {sum(r != '' for r in rles)}/{len(rles)} | Vacías: {sum(r == '' for r in rles)}/{len(rles)}")
+    print(f"[OK] {out_csv} generado -> Con lesión: {sum(r != '' for r in rles)}/{len(rles)} | Vacías: {sum(r == '' for r in rles)}/{len(rles)}")
 
 
 def main():
@@ -522,8 +523,7 @@ def main():
     if args.action == "run":
         train_unet_v3_clahe(args.folds, df, splits, device)
         train_yolo_large_640(args.folds, df, splits, device, batch=args.batch)
-        # Genera tanto la combinación v1 + yolo v2 (segura) como el ensemble completo de 20 modelos
-        evaluate_and_export(["v1"], ["v2"], df, splits, sample, test_paths, device)
+        evaluate_and_export(["v1", "v3_clahe"], ["v2"], df, splits, sample, test_paths, device)
         evaluate_and_export(["v1", "v3_clahe"], ["v2", "v2_large"], df, splits, sample, test_paths, device)
     elif args.action == "unet_v3":
         train_unet_v3_clahe(args.folds, df, splits, device)
