@@ -1,25 +1,22 @@
-# Entornos virtuales
+# Entornos y caché de Python
 .venv_busi/
 venv/
-.venv/
-env/
-
-# Cachés de Python
 __pycache__/
 *.py[cod]
-*$py.class
 
-# Datasets crudos y pesos pesados
-data/
-dataset/
-BUSI_public/
-*.pth
+# Datasets y archivos comprimidos
+upct-medical-imag*/
+*.zip
+
+# Pesos de entrenamiento y carpetas de trabajo de YOLO
+checkpoints_*/
+yolo_*_work/
 *.pt
+*.pth
 *.onnx
-runs/
-wandb/
 
-# Archivos del sistema / IDE
-.DS_Store
-.vscode/
-.idea/
+# Carpetas antiguas o salidas temporales
+py_Antiguos/
+outputs/
+*.txt
+!requirements.txt
