@@ -20,3 +20,6 @@ py_Antiguos/
 outputs/
 *.txt
 !requirements.txt
+
+cache_*/
+/*.csv
